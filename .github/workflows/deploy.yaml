@@ -1,0 +1,53 @@
+name: Deploy
+
+permissions:
+  contents: read
+  statuses: read
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  check-merge-queue-status:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check merge queue workflow status
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Checking merge queue workflow status for commit: ${{ github.sha }}"
+
+          # Get the status of the merge queue workflow for this commit
+          response=$(curl -s -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github.v3+json" \
+            "https://api.github.com/repos/${{ github.repository }}/commits/${{ github.sha }}/status")
+
+          # Check if merge queue workflow completed successfully
+          mq_status=$(echo "$response" | jq -r '.statuses[] | select(.context | contains("Merge Queue")) | .state')
+
+          if [ "$mq_status" = "success" ]; then
+            echo "✅ Merge queue workflow completed successfully"
+          elif [ "$mq_status" = "pending" ]; then
+            echo "⏳ Merge queue workflow is still pending"
+            exit 1
+          elif [ "$mq_status" = "failure" ] || [ "$mq_status" = "error" ]; then
+            echo "❌ Merge queue workflow failed"
+            exit 1
+          else
+            echo "⚠️  Merge queue workflow status not found or unknown: $mq_status"
+            # For manual triggers or direct pushes, we might not have merge queue status
+            # Check if this was triggered manually
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "Manual trigger detected, skipping merge queue check"
+            else
+              echo "No merge queue status found for push to main"
+              exit 1
+            fi
+          fi
