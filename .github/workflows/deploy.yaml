@@ -2,7 +2,7 @@ name: Deploy
 
 permissions:
   contents: read
-  statuses: read
+  checks: read
 
 on:
   push:
@@ -18,36 +18,43 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check merge queue workflow status
+      - name: Check placeholder job status
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "Checking merge queue workflow status for commit: ${{ github.sha }}"
+          echo "Checking check-runs status for commit: ${{ github.sha }}"
 
-          # Get the status of the merge queue workflow for this commit
+          # Get the check-runs for this commit
           response=$(curl -s -H "Authorization: token $GITHUB_TOKEN" \
             -H "Accept: application/vnd.github.v3+json" \
-            "https://api.github.com/repos/${{ github.repository }}/commits/${{ github.sha }}/status")
+            "https://api.github.com/repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs")
 
-          # Check if merge queue workflow completed successfully
-          mq_status=$(echo "$response" | jq -r '.statuses[] | select(.context | contains("Merge Queue")) | .state')
+          echo "API Response:"
+          echo "$response" | jq '.'
 
-          if [ "$mq_status" = "success" ]; then
-            echo "✅ Merge queue workflow completed successfully"
-          elif [ "$mq_status" = "pending" ]; then
-            echo "⏳ Merge queue workflow is still pending"
+          # Check if placeholder job completed successfully
+          placeholder_status=$(echo "$response" | jq -r '.check_runs[] | select(.name == "placeholder") | .status')
+          placeholder_conclusion=$(echo "$response" | jq -r '.check_runs[] | select(.name == "placeholder") | .conclusion')
+
+          if [ "$placeholder_status" = "completed" ] && [ "$placeholder_conclusion" = "success" ]; then
+            echo "✅ Placeholder job completed successfully"
+          elif [ "$placeholder_status" = "in_progress" ] || [ "$placeholder_status" = "queued" ]; then
+            echo "⏳ Placeholder job is still running"
             exit 1
-          elif [ "$mq_status" = "failure" ] || [ "$mq_status" = "error" ]; then
-            echo "❌ Merge queue workflow failed"
+          elif [ "$placeholder_conclusion" = "failure" ] || [ "$placeholder_conclusion" = "cancelled" ] || [ "$placeholder_conclusion" = "timed_out" ]; then
+            echo "❌ Placeholder job failed with conclusion: $placeholder_conclusion"
             exit 1
-          else
-            echo "⚠️  Merge queue workflow status not found or unknown: $mq_status"
-            # For manual triggers or direct pushes, we might not have merge queue status
+          elif [ "$placeholder_status" = "null" ] || [ -z "$placeholder_status" ]; then
+            echo "⚠️  Placeholder job not found in check-runs"
+            # For manual triggers or direct pushes, we might not have the placeholder job
             # Check if this was triggered manually
             if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-              echo "Manual trigger detected, skipping merge queue check"
+              echo "Manual trigger detected, skipping placeholder job check"
             else
-              echo "No merge queue status found for push to main"
+              echo "No placeholder job found for push to main"
               exit 1
             fi
+          else
+            echo "⚠️  Placeholder job status unknown: status=$placeholder_status, conclusion=$placeholder_conclusion"
+            exit 1
           fi
