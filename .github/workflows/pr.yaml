@@ -15,6 +15,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Sleep for 4 minutes on merge_group
+        if: github.event_name == 'merge_group'
+        run: |
+          echo "Merge group detected, sleeping for 4 minutes..."
+          sleep 240
+
       - name: Print hello world
         run: |
           echo "Hello World"
